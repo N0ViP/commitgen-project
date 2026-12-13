@@ -24,10 +24,20 @@ if not _HAS_NEW_SDK:
     except Exception:
         old_genai = None
 
+
+class AIGenerationError(RuntimeError):
+    pass
+
+
 def ai_generate(prompt: str) -> str:
+    if not API_KEY:
+        raise AIGenerationError("Gemini API key not found. Set GEMINI_API_KEY.")
+    if not _HAS_NEW_SDK and not _HAS_OLD_SDK:
+        raise AIGenerationError(
+            "No supported Gemini SDK is installed. Install google-genai."
+        )
+
     try:
-        if not API_KEY:
-            return ""
         if _HAS_NEW_SDK:
             client = new_genai.Client(api_key=API_KEY)
             resp = client.models.generate_content(
@@ -39,12 +49,12 @@ def ai_generate(prompt: str) -> str:
                     ),
                 ),
             )
-        elif _HAS_OLD_SDK:
+        else:
             old_genai.configure(api_key=API_KEY)
             model = old_genai.GenerativeModel(MODEL_NAME)
-            resp = model.generate_content(prompt)
-        else:
-            return ""
+            chat = model.start_chat()
+            resp = chat.send_message(prompt)
+
         text = ""
         if hasattr(resp, "text") and isinstance(resp.text, str) and resp.text.strip():
             text = resp.text
@@ -54,11 +64,16 @@ def ai_generate(prompt: str) -> str:
             c0 = resp.candidates[0]
             if getattr(c0, "content", None) and getattr(c0.content, "parts", None):
                 text = c0.content.parts[0].text
-        return text.strip()
-    except Exception as e:
-        import sys
-        print(f"\n[commitgen] AI error: {e}", file=sys.stderr)
-        return ""
+        text = text.strip()
+        if not text:
+            raise AIGenerationError(
+                "Gemini returned an empty response. Check model access and API settings."
+            )
+        return text
+    except AIGenerationError:
+        raise
+    except Exception as exc:
+        raise AIGenerationError(f"Gemini request failed: {exc}") from exc
 
 def generate_commit_title(diff_content: str, staged_files: list[str]) -> str:
     files_str = ", ".join(staged_files) if staged_files else "multiple files"
@@ -87,7 +102,9 @@ Return only the final commit title as plain text.
 """
     out = ai_generate(prompt)
     title = clean_first_line(out)
-    return title if title else "chore(core): update changes"
+    if not title:
+        raise AIGenerationError("Gemini did not return a usable commit title.")
+    return title
 
 def generate_description(
     diff_content: str,
@@ -125,8 +142,6 @@ Context:
 Return only the formatted bullet-point description as plain text.
 """
     out = ai_generate(prompt)
-    if not out:
-        return "- Describe changes (AI unavailable)\n- Provide purpose/impact"
     cleaned = out.strip()
     if "```" in cleaned:
         cleaned = cleaned.split("```")[0].strip()

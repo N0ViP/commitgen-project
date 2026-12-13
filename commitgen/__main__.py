@@ -13,11 +13,18 @@ from .banners import print_header_banner, print_footer_banner
 from .signals import exit_with_footer, signal_handler
 from .utils import fail, open_in_editor, clean_first_line
 from .git_helpers import init_repo, get_staged_diff, get_staged_files
-from .ai_helpers import generate_commit_title, generate_description
+from .ai_helpers import AIGenerationError, generate_commit_title, generate_description
 from .commit import run_git_commit
 from .interaction import ask
 
 signal.signal(signal.SIGINT, signal_handler)
+
+
+def generate_title_or_fail(diff: str, staged_files: list[str]) -> str:
+    try:
+        return generate_commit_title(diff, staged_files)
+    except AIGenerationError as exc:
+        fail(f"Could not generate commit title: {exc}")
 
 
 def main() -> None:
@@ -32,7 +39,7 @@ def main() -> None:
 
     # -------- 1) Commit Title Phase --------
     print("\nGenerating initial commit suggestion, please wait...\n")
-    title = generate_commit_title(diff, staged_files)
+    title = generate_title_or_fail(diff, staged_files)
 
     while True:
         print("\n--- Proposed Commit Title ---\n")
@@ -43,7 +50,7 @@ def main() -> None:
         if choice == "y":
             break
         elif choice == "n":
-            title = generate_commit_title(diff, staged_files)
+            title = generate_title_or_fail(diff, staged_files)
             continue
         elif choice == "e":
             edited = open_in_editor(
@@ -74,7 +81,10 @@ def main() -> None:
             signal_handler(signal.SIGINT, None)
 
         while True:
-            description = generate_description(diff, staged_files, notes, title)
+            try:
+                description = generate_description(diff, staged_files, notes, title)
+            except AIGenerationError as exc:
+                fail(f"Could not generate commit description: {exc}")
             print("\n--- Proposed Description ---\n")
             print(description + "\n")
             print("-" * BANNER_WIDTH + "\n")
